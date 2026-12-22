@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-keepclassmembers class ir.carunit.invoicesms.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

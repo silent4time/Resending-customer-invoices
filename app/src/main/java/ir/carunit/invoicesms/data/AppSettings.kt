@@ -48,7 +48,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putString("custom_headers", value).apply()
 
     var customBodyTemplate: String
-        get() = prefs.getString("custom_body", "{"to":"{receptor}","message":"{message}","from":"{sender}"}") ?: ""
+        get() = prefs.getString("custom_body", "{\"to\":\"{receptor}\",\"message\":\"{message}\",\"from\":\"{sender}\"}") ?: ""
         set(value) = prefs.edit().putString("custom_body", value).apply()
 
     var cardNumber: String

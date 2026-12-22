@@ -217,10 +217,10 @@ object SmsGatewayManager {
             return SmsSendResult(false, error = "آدرس API درگاه سفارشی وارد نشده است", channelLabel = GatewayType.CUSTOM_REST.labelFa)
         }
         val rawBody = s.customBodyTemplate
-            .replace("{receptor}", JSONObject.quote(phone).removeSurrounding("""))
-            .replace("{message}", JSONObject.quote(message).removeSurrounding("""))
-            .replace("{sender}", JSONObject.quote(s.senderNumber).removeSurrounding("""))
-            .replace("{apiKey}", JSONObject.quote(s.apiKey).removeSurrounding("""))
+            .replace("{receptor}", JSONObject.quote(phone).removeSurrounding("\""))
+            .replace("{message}", JSONObject.quote(message).removeSurrounding("\""))
+            .replace("{sender}", JSONObject.quote(s.senderNumber).removeSurrounding("\""))
+            .replace("{apiKey}", JSONObject.quote(s.apiKey).removeSurrounding("\""))
         val builder = Request.Builder()
             .url(s.customEndpointUrl)
             .post(rawBody.toRequestBody(jsonMedia))

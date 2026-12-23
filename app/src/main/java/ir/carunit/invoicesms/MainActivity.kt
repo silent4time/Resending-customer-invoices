@@ -24,6 +24,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var security: SecurityManager
     private lateinit var settings: AppSettings
     private lateinit var db: AppDatabase
+    private var unlockedState: MutableState<Boolean>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +35,8 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             var themeMode by remember { mutableStateOf(settings.themeMode) }
-            var unlocked by remember { mutableStateOf(false) }
+            val unlocked = remember { mutableStateOf(false) }
+            unlockedState = unlocked
             var lockError by remember { mutableStateOf<String?>(null) }
             var tab by remember { mutableStateOf(0) }
             var quickCustomerId by remember { mutableStateOf<Long?>(null) }
@@ -45,7 +47,7 @@ class MainActivity : FragmentActivity() {
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 InvoiceSmsTheme(themeMode = themeMode, fontFamily = vazir) {
-                    if (!unlocked) {
+                    if (!unlocked.value) {
                         val isSetup = !security.hasPin()
                         val canBio = security.biometricEnabled && security.canUseBiometric(this)
                         LockScreen(
@@ -55,10 +57,10 @@ class MainActivity : FragmentActivity() {
                             onPinEntered = { entered ->
                                 if (isSetup) {
                                     security.setPin(entered)
-                                    unlocked = true
+                                    unlocked.value = true
                                 } else if (security.verifyPin(entered)) {
                                     lockError = null
-                                    unlocked = true
+                                    unlocked.value = true
                                 } else {
                                     lockError = "رمز عبور اشتباه است"
                                 }
@@ -66,7 +68,7 @@ class MainActivity : FragmentActivity() {
                             onBiometricClick = {
                                 security.promptBiometric(
                                     activity = this,
-                                    onSuccess = { unlocked = true },
+                                    onSuccess = { unlocked.value = true },
                                     onError = { lockError = it }
                                 )
                             }
@@ -75,36 +77,11 @@ class MainActivity : FragmentActivity() {
                         Scaffold(
                             bottomBar = {
                                 NavigationBar {
-                                    NavigationBarItem(
-                                        selected = tab == 0,
-                                        onClick = { tab = 0 },
-                                        icon = { Icon(Icons.Default.Dashboard, null) },
-                                        label = { Text("داشبورد") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = tab == 1,
-                                        onClick = { tab = 1 },
-                                        icon = { Icon(Icons.Default.People, null) },
-                                        label = { Text("مشتریان") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = tab == 2,
-                                        onClick = { tab = 2 },
-                                        icon = { Icon(Icons.Default.Sms, null) },
-                                        label = { Text("ارسال پیامک") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = tab == 3,
-                                        onClick = { tab = 3 },
-                                        icon = { Icon(Icons.Default.History, null) },
-                                        label = { Text("تاریخچه") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = tab == 4,
-                                        onClick = { tab = 4 },
-                                        icon = { Icon(Icons.Default.Settings, null) },
-                                        label = { Text("تنظیمات") }
-                                    )
+                                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("داشبورد") })
+                                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.People, null) }, label = { Text("بدهکاران") })
+                                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.Sms, null) }, label = { Text("ارسال پیامک") })
+                                    NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.History, null) }, label = { Text("تاریخچه") })
+                                    NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("تنظیمات") })
                                 }
                             }
                         ) { padding ->
@@ -129,7 +106,8 @@ class MainActivity : FragmentActivity() {
                                         customers = customers,
                                         settings = settings,
                                         db = db,
-                                        preselectedCustomerId = quickCustomerId
+                                        preselectedCustomerId = quickCustomerId,
+                                        onOpenSettings = { tab = 4 }
                                     )
                                     3 -> HistoryScreen(
                                         logs = logs,
@@ -154,5 +132,12 @@ class MainActivity : FragmentActivity() {
     override fun onPause() {
         super.onPause()
         security.lastBackgroundTime = System.currentTimeMillis()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (security.shouldAutoLock()) {
+            unlockedState?.value = false
+        }
     }
 }

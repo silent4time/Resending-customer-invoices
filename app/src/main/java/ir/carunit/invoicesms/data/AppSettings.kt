@@ -4,15 +4,16 @@ import android.content.Context
 
 enum class GatewayType(val key: String, val labelFa: String) {
     KAVENEGAR("kavenegar", "کاوه‌نگار (Kavenegar)"),
-    SMS_IR("sms_ir", "SMS.ir (نسخه ۱)"),
+    SMS_IR("sms_ir", "SMS.ir (نسخه ۱ REST)"),
     MELIPAYAMAK("melipayamak", "ملی‌پیامک (MeliPayamak)"),
-    IPPANEL_FARAZ("ippanel", "فراز اس‌ام‌اس / آی‌پی‌پنل"),
+    IPPANEL_EDGE("ippanel", "فراز اس‌ام‌اس / آی‌پی‌پنل (Edge جدید)"),
+    IPPANEL_LEGACY("ippanel_legacy", "فراز اس‌ام‌اس / آی‌پی‌پنل (API2 کلاسیک)"),
     GHASEDAK("ghasedak", "قاصدک (Ghasedak)"),
     CUSTOM_REST("custom", "درگاه سفارشی (Custom REST API)"),
     LOCAL_SIM("sim", "ارسال با سیم‌کارت گوشی");
 
     companion object {
-        fun fromKey(key: String): GatewayType = entries.find { it.key == key } ?: KAVENEGAR
+        fun fromKey(key: String): GatewayType = entries.find { it.key == key } ?: IPPANEL_EDGE
     }
 }
 
@@ -20,7 +21,7 @@ class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("invoice_app_settings", Context.MODE_PRIVATE)
 
     var selectedGateway: GatewayType
-        get() = GatewayType.fromKey(prefs.getString("gateway", GatewayType.KAVENEGAR.key) ?: "kavenegar")
+        get() = GatewayType.fromKey(prefs.getString("gateway", GatewayType.IPPANEL_EDGE.key) ?: "ippanel")
         set(value) = prefs.edit().putString("gateway", value.key).apply()
 
     var apiKey: String
@@ -33,23 +34,42 @@ class AppSettings(context: Context) {
 
     var password: String
         get() = prefs.getString("password", "") ?: ""
-        set(value) = prefs.edit().putString("password", value) .apply()
+        set(value) = prefs.edit().putString("password", value).apply()
 
     var senderNumber: String
         get() = prefs.getString("sender_number", "") ?: ""
         set(value) = prefs.edit().putString("sender_number", value.trim()).apply()
 
+    var patternCode: String
+        get() = prefs.getString("pattern_code", "") ?: ""
+        set(value) = prefs.edit().putString("pattern_code", value.trim()).apply()
+
+    var ippanelUseAccessKeyPrefix: Boolean
+        get() = prefs.getBoolean("ippanel_access_key_prefix", false)
+        set(value) = prefs.edit().putBoolean("ippanel_access_key_prefix", value).apply()
+
     var customEndpointUrl: String
         get() = prefs.getString("custom_url", "") ?: ""
         set(value) = prefs.edit().putString("custom_url", value.trim()).apply()
 
+    var customHttpMethod: String
+        get() = prefs.getString("custom_method", "POST") ?: "POST"
+        set(value) = prefs.edit().putString("custom_method", value.uppercase()).apply()
+
     var customHeadersJson: String
-        get() = prefs.getString("custom_headers", "{}") ?: "{}"
+        get() = prefs.getString("custom_headers", "{\"Authorization\":\"Bearer {apiKey}\"}") ?: "{}"
         set(value) = prefs.edit().putString("custom_headers", value).apply()
 
     var customBodyTemplate: String
         get() = prefs.getString("custom_body", "{\"to\":\"{receptor}\",\"message\":\"{message}\",\"from\":\"{sender}\"}") ?: ""
         set(value) = prefs.edit().putString("custom_body", value).apply()
+
+    var defaultSmsTemplate: String
+        get() = prefs.getString(
+            "default_sms_template",
+            "{name} عزیز، سلام.\nمانده صورتحساب شما در {company}: {amount}\nلطفاً به شماره کارت:\n{card}\nواریز فرمایید.\nتاریخ: {date}"
+        ) ?: ""
+        set(value) = prefs.edit().putString("default_sms_template", value).apply()
 
     var cardNumber: String
         get() = prefs.getString("card_number", "") ?: ""

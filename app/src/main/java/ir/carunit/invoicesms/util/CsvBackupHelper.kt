@@ -103,11 +103,9 @@ object CsvBackupHelper {
     }
 
     private fun escape(value: String): String {
-        val v = value
-            .replace("\"", "\"\"")
-            .replace("\n", " ")
-            .replace("\r", " ")
-        return "\"$v\""
+        val v = value.replace(""", """").replace("
+", " ")
+        return ""$v""
     }
 
     private fun splitCsvLine(line: String): List<String> {

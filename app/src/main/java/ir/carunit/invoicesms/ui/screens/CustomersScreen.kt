@@ -3,9 +3,12 @@ package ir.carunit.invoicesms.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ir.carunit.invoicesms.data.AppDatabase
 import ir.carunit.invoicesms.data.AppSettings
@@ -27,7 +31,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomersScreen(
     customers: List<CustomerEntity>,
@@ -37,11 +40,11 @@ fun CustomersScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var selectedTab by remember { mutableStateOf(0) } // 0 = همه مخاطبین, 1 = فقط بدهکاران
     var searchQuery by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf("DEBTORS") } // ALL, DEBTORS, PAID, OVERDUE
     var editingCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
-    var paymentCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
+    var settleCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val contactPermLauncher = rememberLauncherForActivityResult(
@@ -66,24 +69,18 @@ fun CustomersScreen(
         }
     }
 
-    val now = System.currentTimeMillis()
-    val filtered = customers.filter { c ->
-        val matchesSearch = searchQuery.isBlank() ||
+    val allMatches = customers.filter { c ->
+        searchQuery.isBlank() ||
             c.name.contains(searchQuery, ignoreCase = true) ||
             c.phone.contains(PersianDateUtils.toEnglishDigits(searchQuery))
-        val matchesFilter = when (filterMode) {
-            "DEBTORS" -> c.remainingDebt > 0
-            "PAID" -> c.isPaidOff
-            "OVERDUE" -> c.remainingDebt > 0 && (c.dueDateMillis ?: Long.MAX_VALUE) < now
-            else -> true
-        }
-        matchesSearch && matchesFilter
     }
+    val debtorsOnly = allMatches.filter { it.remainingDebt > 0 }
+    val activeList = if (selectedTab == 0) allMatches else debtorsOnly
 
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(onClick = { editingCustomer = null; showAddDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "افزودن مشتری")
+                Icon(Icons.Default.Add, contentDescription = "افزودن شخص")
             }
         }
     ) { innerPadding ->
@@ -91,9 +88,10 @@ fun CustomersScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Search + Sync Contacts
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -102,7 +100,7 @@ fun CustomersScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("جستجوی نام یا شماره...") },
+                    placeholder = { Text("جستجو در نام یا شماره...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -114,6 +112,20 @@ fun CustomersScreen(
                 }
             }
 
+            // Two tabs: All Contacts & Debtors Only
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("همه مخاطبین (${PersianDateUtils.toPersianDigits(allMatches.size.toString())})") }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("فقط بدهکاران (${PersianDateUtils.toPersianDigits(debtorsOnly.size.toString())})") }
+                )
+            }
+
             statusMessage?.let { msg ->
                 AssistChip(
                     onClick = { statusMessage = null },
@@ -122,64 +134,90 @@ fun CustomersScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = filterMode == "ALL", onClick = { filterMode = "ALL" }, label = { Text("همه") })
-                FilterChip(selected = filterMode == "DEBTORS", onClick = { filterMode = "DEBTORS" }, label = { Text("بدهکاران") })
-                FilterChip(selected = filterMode == "OVERDUE", onClick = { filterMode = "OVERDUE" }, label = { Text("سررسید گذشته") })
-                FilterChip(selected = filterMode == "PAID", onClick = { filterMode = "PAID" }, label = { Text("تسویه‌شده") })
-            }
+            // Horizontally scrollable table matching requested columns
+            val hScroll = rememberScrollState()
+            Column(modifier = Modifier.fillMaxSize().horizontalScroll(hScroll)) {
+                // Table Header
+                Row(
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("تیک", modifier = Modifier.width(44.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    Text("نام و نام خانوادگی", modifier = Modifier.width(136.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    Text("شماره تلفن", modifier = Modifier.width(114.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    Text("مبلغ بدهکاری", modifier = Modifier.width(110.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    Text("تسویه / ویرایش / پیامک", modifier = Modifier.width(142.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                }
+                Divider()
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 84.dp)
-            ) {
-                items(filtered, key = { it.id }) { customer ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 84.dp)
+                ) {
+                    items(activeList, key = { it.id }) { customer ->
+                        val isDebtor = customer.remainingDebt > 0
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = isDebtor,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        // Open debt form to enter amount & add to debtors list
+                                        editingCustomer = customer
+                                        showAddDialog = true
+                                    } else {
+                                        // Unchecking marks as settled
+                                        settleCustomer = customer
+                                    }
+                                },
+                                modifier = Modifier.width(44.dp)
+                            )
+                            Text(
+                                text = customer.name,
+                                modifier = Modifier.width(136.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = PersianDateUtils.toPersianDigits(customer.phone),
+                                modifier = Modifier.width(114.dp),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (isDebtor) PersianDateUtils.formatMoney(customer.remainingDebt, "")
+                                else "۰",
+                                modifier = Modifier.width(110.dp),
+                                maxLines = 1,
+                                color = if (isDebtor) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.width(142.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(customer.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        PersianDateUtils.toPersianDigits(customer.phone),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                IconButton(onClick = { settleCustomer = customer }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = "تسویه", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                                 }
-                                Text(
-                                    text = if (customer.remainingDebt > 0)
-                                        PersianDateUtils.formatMoney(customer.remainingDebt, settings.currencyUnit)
-                                    else "تسویه شده",
-                                    color = if (customer.remainingDebt > 0) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (customer.note.isNotBlank()) {
-                                Text(customer.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { paymentCustomer = customer }) {
-                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("ثبت پرداخت")
+                                IconButton(onClick = { editingCustomer = customer; showAddDialog = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "ویرایش", modifier = Modifier.size(20.dp))
                                 }
-                                TextButton(onClick = { onQuickSms(customer) }) {
-                                    Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("ارسال پیامک")
-                                }
-                                TextButton(onClick = { editingCustomer = customer; showAddDialog = true }) {
-                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("ویرایش")
+                                IconButton(onClick = { onQuickSms(customer) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Sms, contentDescription = "ارسال پیامک", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
+                        Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
@@ -204,12 +242,12 @@ fun CustomersScreen(
         )
     }
 
-    paymentCustomer?.let { c ->
-        var amountStr by remember { mutableStateOf("") }
+    settleCustomer?.let { c ->
+        var amountStr by remember { mutableStateOf(c.remainingDebt.takeIf { it > 0 }?.toString() ?: "") }
         var note by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { paymentCustomer = null },
-            title = { Text("ثبت پرداخت برای ${c.name}") },
+            onDismissRequest = { settleCustomer = null },
+            title = { Text("تسویه / ثبت پرداخت برای ${c.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("مانده فعلی: ${PersianDateUtils.formatMoney(c.remainingDebt, settings.currencyUnit)}")
@@ -230,18 +268,21 @@ fun CustomersScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    val paid = PersianDateUtils.toEnglishDigits(amountStr).toLongOrNull() ?: 0L
+                    val paid = PersianDateUtils.toEnglishDigits(amountStr).toLongOrNull() ?: c.remainingDebt
                     if (paid > 0L) {
                         scope.launch(Dispatchers.IO) {
                             db.paymentDao().insert(PaymentEntity(customerId = c.id, amount = paid, note = note))
-                            db.customerDao().update(c.copy(paidAmount = c.paidAmount + paid, updatedAtMillis = System.currentTimeMillis()))
+                            db.customerDao().update(
+                                c.copy(paidAmount = c.paidAmount + paid, updatedAtMillis = System.currentTimeMillis())
+                            )
                         }
+                        statusMessage = "پرداخت برای ${c.name} ثبت شد."
                     }
-                    paymentCustomer = null
-                }) { Text("ثبت پرداخت") }
+                    settleCustomer = null
+                }) { Text("تأیید و ثبت") }
             },
             dismissButton = {
-                TextButton(onClick = { paymentCustomer = null }) { Text("انصراف") }
+                TextButton(onClick = { settleCustomer = null }) { Text("انصراف") }
             }
         )
     }
@@ -259,7 +300,6 @@ private fun CustomerDebtDialog(
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var totalDebt by remember { mutableStateOf(initial?.totalDebt?.takeIf { it > 0 }?.toString() ?: "") }
     var paidAmount by remember { mutableStateOf(initial?.paidAmount?.takeIf { it > 0 }?.toString() ?: "") }
-    var recurring by remember { mutableStateOf(initial?.recurringType ?: "ONCE") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     val today = PersianDateUtils.todayJalali()
     val initDue = initial?.dueDateMillis?.let { PersianDateUtils.fromMillis(it) } ?: today
@@ -269,7 +309,7 @@ private fun CustomerDebtDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "ثبت بدهی جدید" else "ویرایش صورتحساب مشتری") },
+        title = { Text(if (initial == null) "افزودن شخص جدید" else "ویرایش بدهی ${initial.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام و نام خانوادگی") }, singleLine = true)
@@ -300,7 +340,6 @@ private fun CustomerDebtDialog(
                         totalDebt = total,
                         paidAmount = paid,
                         dueDateMillis = dueMs,
-                        recurringType = recurring,
                         note = note.trim(),
                         updatedAtMillis = System.currentTimeMillis()
                     )

@@ -3,7 +3,6 @@ package ir.carunit.invoicesms.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -34,12 +33,13 @@ fun SmsComposeScreen(
     customers: List<CustomerEntity>,
     settings: AppSettings,
     db: AppDatabase,
-    preselectedCustomerId: Long? = null
+    preselectedCustomerId: Long? = null,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var templateText by remember { mutableStateOf(SmsTemplateEngine.defaultTemplate) }
+    val globalTemplate = settings.defaultSmsTemplate
     var selectedChannel by remember { mutableStateOf(settings.selectedGateway) }
     var selectedIds by remember {
         mutableStateOf(
@@ -64,10 +64,9 @@ fun SmsComposeScreen(
 
     val sampleCustomer = customers.firstOrNull { selectedIds.contains(it.id) }
         ?: CustomerEntity(name = "علی رضایی", phone = "09120000000", totalDebt = 2_500_000L, paidAmount = 500_000L)
-    val preview = SmsTemplateEngine.render(templateText, sampleCustomer, settings)
+    val preview = SmsTemplateEngine.render(globalTemplate, sampleCustomer, settings)
     val partInfo = PersianDateUtils.calculateSmsParts(preview)
-    val estCostPerMsg = partInfo.partCount * settings.costPerPart
-    val totalEstCost = estCostPerMsg * selectedIds.size
+    val totalEstCost = (partInfo.partCount * settings.costPerPart * selectedIds.size).toLong()
 
     Column(
         modifier = Modifier
@@ -76,48 +75,41 @@ fun SmsComposeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("متن پیامک و متغیرها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SmsTemplateEngine.variables.forEach { (token, label) ->
-                AssistChip(
-                    onClick = { templateText += " $token" },
-                    label = { Text(label) }
-                )
+            Text("پیش‌نمایش قالب یکسان پیامک", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onOpenSettings) {
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("ویرایش در تنظیمات")
             }
         }
 
-        OutlinedTextField(
-            value = templateText,
-            onValueChange = { templateText = it },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp),
-            label = { Text("قالب متن پیامک") }
-        )
-
-        // Live preview + SMS part/cost calculator
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("پیش‌نمایش زنده (${sampleCustomer.name}):", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("نمونه برای ${sampleCustomer.name}:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(preview, style = MaterialTheme.typography.bodyMedium)
                 Divider()
                 Text(
                     "طول: ${PersianDateUtils.toPersianDigits(partInfo.charCount.toString())} کاراکتر | " +
-                        "${PersianDateUtils.toPersianDigits(partInfo.partCount.toString())} صفحه (پارت) | " +
-                        "هزینه تقریبی کل: ${PersianDateUtils.formatMoney(totalEstCost.toLong(), settings.currencyUnit)}",
+                        "${PersianDateUtils.toPersianDigits(partInfo.partCount.toString())} صفحه | " +
+                        "هزینه تقریبی کل: ${PersianDateUtils.formatMoney(totalEstCost, settings.currencyUnit)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
         }
 
-        // Channel selector (Gateway vs Local SIM)
         Text("کانال ارسال", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = selectedChannel != GatewayType.LOCAL_SIM,
-                onClick = { selectedChannel = settings.selectedGateway.takeIf { it != GatewayType.LOCAL_SIM } ?: GatewayType.KAVENEGAR },
+                onClick = {
+                    selectedChannel = settings.selectedGateway.takeIf { it != GatewayType.LOCAL_SIM } ?: GatewayType.IPPANEL_EDGE
+                },
                 label = { Text("درگاه پیامکی") }
             )
             FilterChip(
@@ -130,11 +122,10 @@ fun SmsComposeScreen(
             )
         }
 
-        // Recipients summary
         Card {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("گیرندگان انتخاب‌شده: ${PersianDateUtils.toPersianDigits(selectedIds.size.toString())} نفر", fontWeight = FontWeight.Bold)
+                    Text("گیرندگان: ${PersianDateUtils.toPersianDigits(selectedIds.size.toString())} نفر", fontWeight = FontWeight.Bold)
                     Row {
                         TextButton(onClick = { selectedIds = customers.filter { it.remainingDebt > 0 }.map { it.id }.toSet() }) { Text("همه بدهکاران") }
                         TextButton(onClick = { selectedIds = emptySet() }) { Text("لغو") }
@@ -143,7 +134,6 @@ fun SmsComposeScreen(
             }
         }
 
-        // Scheduling toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -177,6 +167,9 @@ fun SmsComposeScreen(
                     statusBanner = "لطفاً حداقل یک گیرنده انتخاب کنید."
                     return@Button
                 }
+                if (selectedChannel == GatewayType.LOCAL_SIM) {
+                    smsPermLauncher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE))
+                }
                 if (isScheduled) {
                     scope.launch {
                         val jy = PersianDateUtils.toEnglishDigits(sYear).toIntOrNull() ?: today.year
@@ -192,7 +185,7 @@ fun SmsComposeScreen(
                                 ScheduledBatchEntity(
                                     title = "ارسال گروهی (${selectedIds.size} نفر)",
                                     scheduledAtMillis = targetMs,
-                                    templateBody = templateText,
+                                    templateBody = globalTemplate,
                                     channelKey = selectedChannel.key,
                                     recipientIdsCsv = selectedIds.joinToString(",")
                                 )
@@ -210,9 +203,10 @@ fun SmsComposeScreen(
                     scope.launch {
                         var ok = 0
                         var fail = 0
+                        var lastError = ""
                         for (cid in selectedIds) {
                             val c = customers.find { it.id == cid } ?: continue
-                            val text = SmsTemplateEngine.render(templateText, c, settings)
+                            val text = SmsTemplateEngine.render(globalTemplate, c, settings)
                             val res = SmsGatewayManager.sendSms(context, c.phone, text, settings, selectedChannel)
                             withContext(Dispatchers.IO) {
                                 db.smsLogDao().insert(
@@ -229,10 +223,16 @@ fun SmsComposeScreen(
                                     )
                                 )
                             }
-                            if (res.success) ok++ else fail++
+                            if (res.success) ok++ else {
+                                fail++
+                                lastError = res.error
+                            }
                         }
                         sending = false
-                        statusBanner = "ارسال انجام شد — موفق: ${PersianDateUtils.toPersianDigits(ok.toString())} | ناموفق: ${PersianDateUtils.toPersianDigits(fail.toString())}"
+                        statusBanner = buildString {
+                            append("ارسال انجام شد — موفق: ${PersianDateUtils.toPersianDigits(ok.toString())} | ناموفق: ${PersianDateUtils.toPersianDigits(fail.toString())}")
+                            if (lastError.isNotBlank()) append("\nآخرین خطا: $lastError")
+                        }
                     }
                 }
             },

@@ -13,7 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.carunit.invoicesms.util.PersianDateUtils
@@ -53,7 +55,7 @@ fun LockScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = if (isSetupMode) "تعیین رمز عبور برنامه" else "ورود به یادآور صورتحساب",
+                    text = if (isSetupMode) "تعیین رمز عبور برنامه" else "ورود به بدهکاران",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -64,18 +66,21 @@ fun LockScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    repeat(4) { idx ->
-                        val filled = idx < pin.length
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (filled) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                )
-                        )
+                // Force LTR for PIN dots and keypad so numbers are standard 1-2-3 / 4-5-6 / 7-8-9
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(4) { idx ->
+                            val filled = idx < pin.length
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (filled) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                            )
+                        }
                     }
                 }
                 if (!errorMessage.isNullOrBlank()) {
@@ -88,64 +93,69 @@ fun LockScreen(
                 }
             }
 
-            // Keypad
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9")
-                )
-                rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        row.forEach { digit ->
-                            KeypadButton(label = PersianDateUtils.toPersianDigits(digit)) {
-                                if (pin.length < 6) {
-                                    pin += digit
-                                    if (pin.length == 4 && !isSetupMode) {
-                                        onPinEntered(pin)
-                                        pin = ""
+            // Standard LTR Keypad: 1 2 3 / 4 5 6 / 7 8 9 / [fingerprint] 0 [backspace]
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val rows = listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9")
+                    )
+                    rows.forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            row.forEach { digit ->
+                                KeypadButton(label = PersianDateUtils.toPersianDigits(digit)) {
+                                    if (pin.length < 6) {
+                                        pin += digit
+                                        if (pin.length == 4 && !isSetupMode) {
+                                            onPinEntered(pin)
+                                            pin = ""
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (showBiometricButton && !isSetupMode) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showBiometricButton && !isSetupMode) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onBiometricClick() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Fingerprint,
+                                    contentDescription = "اثرانگشت",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.size(72.dp))
+                        }
+                        KeypadButton(label = "۰") {
+                            if (pin.length < 6) {
+                                pin += "0"
+                                if (pin.length == 4 && !isSetupMode) {
+                                    onPinEntered(pin)
+                                    pin = ""
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
-                                .clickable { onBiometricClick() },
+                                .clickable { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Default.Fingerprint,
-                                contentDescription = "اثرانگشت",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            Icon(Icons.Default.Backspace, contentDescription = "پاک کردن")
                         }
-                    } else {
-                        Spacer(Modifier.size(72.dp))
-                    }
-                    KeypadButton(label = "۰") {
-                        if (pin.length < 6) {
-                            pin += "0"
-                            if (pin.length == 4 && !isSetupMode) {
-                                onPinEntered(pin)
-                                pin = ""
-                            }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .clickable { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Backspace, contentDescription = "پاک کردن")
                     }
                 }
             }

@@ -1,10 +1,13 @@
 package ir.carunit.invoicesms.sms
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
+import androidx.core.content.ContextCompat
 import ir.carunit.invoicesms.data.AppSettings
 import ir.carunit.invoicesms.data.GatewayType
 import ir.carunit.invoicesms.util.PersianDateUtils
@@ -35,10 +38,11 @@ object SmsGatewayManager {
 
     fun getAvailableSims(context: Context): List<SubscriptionInfo> {
         return try {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                return emptyList()
+            }
             val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
             sm.activeSubscriptionInfoList ?: emptyList()
-        } catch (_: SecurityException) {
-            emptyList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -54,20 +58,27 @@ object SmsGatewayManager {
         val gateway = gatewayOverride ?: settings.selectedGateway
         val normalizedPhone = PersianDateUtils.normalizeIranPhone(phone)
         if (!PersianDateUtils.isValidIranMobile(normalizedPhone)) {
-            return@withContext SmsSendResult(false, error = "شماره موبایل نامعتبر است: $phone", channelLabel = gateway.labelFa)
+            return@withContext SmsSendResult(
+                false,
+                error = "شماره موبایل نامعتبر است: $phone (فرمت صحیح: 09xxxxxxxxx)",
+                channelLabel = gateway.labelFa
+            )
         }
         try {
             when (gateway) {
                 GatewayType.KAVENEGAR -> sendKavenegar(normalizedPhone, message, settings)
                 GatewayType.SMS_IR -> sendSmsIr(normalizedPhone, message, settings)
                 GatewayType.MELIPAYAMAK -> sendMeliPayamak(normalizedPhone, message, settings)
-                GatewayType.IPPANEL_FARAZ -> sendIpPanel(normalizedPhone, message, settings)
+                GatewayType.IPPANEL_EDGE -> sendIpPanelEdge(normalizedPhone, message, settings)
+                GatewayType.IPPANEL_LEGACY -> sendIpPanelLegacy(normalizedPhone, message, settings)
                 GatewayType.GHASEDAK -> sendGhasedak(normalizedPhone, message, settings)
                 GatewayType.CUSTOM_REST -> sendCustomRest(normalizedPhone, message, settings)
                 GatewayType.LOCAL_SIM -> sendViaLocalSim(context, normalizedPhone, message, settings.selectedSimSubId)
             }
+        } catch (e: SecurityException) {
+            SmsSendResult(false, error = "مجوز دسترسی به پیامک داده نشده است. از تنظیمات گوشی مجوز SEND_SMS را فعال کنید.", channelLabel = gateway.labelFa)
         } catch (e: Exception) {
-            SmsSendResult(false, error = e.localizedMessage ?: "خطای نامشخص در ارسال", channelLabel = gateway.labelFa)
+            SmsSendResult(false, error = e.localizedMessage ?: "خطای نامشخص در ارتباط با درگاه", channelLabel = gateway.labelFa)
         }
     }
 
@@ -102,7 +113,7 @@ object SmsGatewayManager {
         val payload = JSONObject().apply {
             put("lineNumber", s.senderNumber)
             put("messageText", message)
-            put("mobiles", JSONArray().put(phone.removePrefix("0")))
+            put("mobiles", JSONArray().put(phone))
         }
         val req = Request.Builder()
             .url("https://api.sms.ir/v1/send/bulk")
@@ -119,14 +130,14 @@ object SmsGatewayManager {
             return if (status == 1) {
                 SmsSendResult(true, messageId = packId, channelLabel = GatewayType.SMS_IR.labelFa)
             } else {
-                SmsSendResult(false, error = json.optString("message", "خطا در SMS.ir"), channelLabel = GatewayType.SMS_IR.labelFa)
+                SmsSendResult(false, error = json.optString("message", "خطا در SMS.ir: $body"), channelLabel = GatewayType.SMS_IR.labelFa)
             }
         }
     }
 
     private fun sendMeliPayamak(phone: String, message: String, s: AppSettings): SmsSendResult {
         if (s.username.isBlank() || s.password.isBlank()) {
-            return SmsSendResult(false, error = "نام کاربری و رمز وب‌سرویس ملی‌پیامک الزامی است", channelLabel = GatewayType.MELIPAYAMAK.labelFa)
+            return SmsSendResult(false, error = "نام کاربری و رمز وب‌سرویس/توکن ملی‌پیامک الزامی است", channelLabel = GatewayType.MELIPAYAMAK.labelFa)
         }
         val payload = JSONObject().apply {
             put("username", s.username)
@@ -149,14 +160,14 @@ object SmsGatewayManager {
             return if (retStatus == 1) {
                 SmsSendResult(true, messageId = value, channelLabel = GatewayType.MELIPAYAMAK.labelFa)
             } else {
-                SmsSendResult(false, error = json.optString("StrRetStatus", "خطا در ملی‌پیامک"), channelLabel = GatewayType.MELIPAYAMAK.labelFa)
+                SmsSendResult(false, error = json.optString("StrRetStatus", "خطا در ملی‌پیامک: $body"), channelLabel = GatewayType.MELIPAYAMAK.labelFa)
             }
         }
     }
 
-    private fun sendIpPanel(phone: String, message: String, s: AppSettings): SmsSendResult {
+    private fun sendIpPanelEdge(phone: String, message: String, s: AppSettings): SmsSendResult {
         if (s.apiKey.isBlank() || s.senderNumber.isBlank()) {
-            return SmsSendResult(false, error = "توکن API و خط فرستنده فراز/آی‌پی‌پنل الزامی است", channelLabel = GatewayType.IPPANEL_FARAZ.labelFa)
+            return SmsSendResult(false, error = "توکن API و شماره خط فرستنده فراز/آی‌پی‌پنل الزامی است", channelLabel = GatewayType.IPPANEL_EDGE.labelFa)
         }
         val e164 = "+98" + phone.removePrefix("0")
         val payload = JSONObject().apply {
@@ -167,21 +178,60 @@ object SmsGatewayManager {
                 put("recipients", JSONArray().put(e164))
             })
         }
+        val authValue = if (s.ippanelUseAccessKeyPrefix && !s.apiKey.startsWith("AccessKey ", ignoreCase = true)) {
+            "AccessKey ${s.apiKey}"
+        } else {
+            s.apiKey
+        }
         val req = Request.Builder()
             .url("https://edge.ippanel.com/v1/api/send")
-            .addHeader("Authorization", s.apiKey)
+            .addHeader("Authorization", authValue)
+            .addHeader("Accept", "application/json")
             .post(payload.toString().toRequestBody(jsonMedia))
             .build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) return SmsSendResult(false, error = "HTTP ${resp.code}: $body", channelLabel = GatewayType.IPPANEL_FARAZ.labelFa)
+            if (!resp.isSuccessful) {
+                return SmsSendResult(false, error = "HTTP ${resp.code}: $body", channelLabel = GatewayType.IPPANEL_EDGE.labelFa)
+            }
             val json = JSONObject(body)
             val ok = json.optJSONObject("meta")?.optBoolean("status", false) ?: false
             val msgId = json.optJSONObject("data")?.optJSONArray("message_outbox_ids")?.optString(0).orEmpty()
             return if (ok) {
-                SmsSendResult(true, messageId = msgId, channelLabel = GatewayType.IPPANEL_FARAZ.labelFa)
+                SmsSendResult(true, messageId = msgId, channelLabel = GatewayType.IPPANEL_EDGE.labelFa)
             } else {
-                SmsSendResult(false, error = json.optJSONObject("meta")?.optString("message", "خطای آی‌پی‌پنل").orEmpty(), channelLabel = GatewayType.IPPANEL_FARAZ.labelFa)
+                val err = json.optJSONObject("meta")?.optString("message").orEmpty()
+                SmsSendResult(false, error = err.ifBlank { "خطای فراز/آی‌پی‌پنل: $body" }, channelLabel = GatewayType.IPPANEL_EDGE.labelFa)
+            }
+        }
+    }
+
+    private fun sendIpPanelLegacy(phone: String, message: String, s: AppSettings): SmsSendResult {
+        if (s.apiKey.isBlank() || s.senderNumber.isBlank()) {
+            return SmsSendResult(false, error = "کلید API و شماره خط فرستنده آی‌پی‌پنل کلاسیک الزامی است", channelLabel = GatewayType.IPPANEL_LEGACY.labelFa)
+        }
+        val payload = JSONObject().apply {
+            put("recipient", JSONArray().put(phone))
+            put("sender", s.senderNumber)
+            put("message", message)
+        }
+        val req = Request.Builder()
+            .url("https://api2.ippanel.com/api/v1/sms/send/webservice/single")
+            .addHeader("apikey", s.apiKey)
+            .addHeader("Accept", "application/json")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) return SmsSendResult(false, error = "HTTP ${resp.code}: $body", channelLabel = GatewayType.IPPANEL_LEGACY.labelFa)
+            val json = JSONObject(body)
+            val status = json.optString("status", "")
+            val code = json.optInt("code", 0)
+            val msgId = json.optJSONObject("data")?.optString("message_id").orEmpty()
+            return if (status.equals("OK", true) || code == 200) {
+                SmsSendResult(true, messageId = msgId, channelLabel = GatewayType.IPPANEL_LEGACY.labelFa)
+            } else {
+                SmsSendResult(false, error = json.optString("error_message", "خطای IPPanel API2: $body"), channelLabel = GatewayType.IPPANEL_LEGACY.labelFa)
             }
         }
     }
@@ -207,7 +257,7 @@ object SmsGatewayManager {
             return if (ok) {
                 SmsSendResult(true, messageId = msgId, channelLabel = GatewayType.GHASEDAK.labelFa)
             } else {
-                SmsSendResult(false, error = json.optString("message", "خطا در قاصدک"), channelLabel = GatewayType.GHASEDAK.labelFa)
+                SmsSendResult(false, error = json.optString("message", "خطا در قاصدک: $body"), channelLabel = GatewayType.GHASEDAK.labelFa)
             }
         }
     }
@@ -217,13 +267,16 @@ object SmsGatewayManager {
             return SmsSendResult(false, error = "آدرس API درگاه سفارشی وارد نشده است", channelLabel = GatewayType.CUSTOM_REST.labelFa)
         }
         val rawBody = s.customBodyTemplate
-            .replace("{receptor}", JSONObject.quote(phone).removeSurrounding("\""))
-            .replace("{message}", JSONObject.quote(message).removeSurrounding("\""))
-            .replace("{sender}", JSONObject.quote(s.senderNumber).removeSurrounding("\""))
-            .replace("{apiKey}", JSONObject.quote(s.apiKey).removeSurrounding("\""))
-        val builder = Request.Builder()
-            .url(s.customEndpointUrl)
-            .post(rawBody.toRequestBody(jsonMedia))
+            .replace("{receptor}", JSONObject.quote(phone).removeSurrounding("""))
+            .replace("{message}", JSONObject.quote(message).removeSurrounding("""))
+            .replace("{sender}", JSONObject.quote(s.senderNumber).removeSurrounding("""))
+            .replace("{apiKey}", JSONObject.quote(s.apiKey).removeSurrounding("""))
+        val builder = Request.Builder().url(s.customEndpointUrl)
+        if (s.customHttpMethod.equals("GET", true)) {
+            builder.get()
+        } else {
+            builder.post(rawBody.toRequestBody(jsonMedia))
+        }
         try {
             val headersObj = JSONObject(s.customHeadersJson.ifBlank { "{}" })
             headersObj.keys().forEach { key ->
@@ -242,6 +295,9 @@ object SmsGatewayManager {
 
     @Suppress("DEPRECATION")
     private fun sendViaLocalSim(context: Context, phone: String, message: String, subId: Int): SmsSendResult {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return SmsSendResult(false, error = "مجوز ارسال پیامک (SEND_SMS) داده نشده است.", channelLabel = "سیم‌کارت گوشی")
+        }
         val smsManager: SmsManager = when {
             subId != -1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 context.getSystemService(SmsManager::class.java).createForSubscriptionId(subId)
